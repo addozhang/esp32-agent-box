@@ -23,8 +23,9 @@ use crate::agy_api::fetch_conversation_title;
 use crate::hook_agy::parse_socket_line;
 use crate::protocol::{DeviceMessage, ServerMessage};
 use crate::state::{now_ts_and_tz, StateManager};
+use crate::transport::usb_serial::{spawn_usb_worker, UsbMode, UsbSerialTransport};
 use crate::transport::wifi_ws::{run_udp_discovery, run_ws_server, WifiWsTransport};
-use crate::transport::Transport;
+use crate::transport::{Transport, TransportHub};
 
 #[derive(Parser)]
 #[command(name = "agent-box-bridge", version, about = "Coding-agent bridge for ATK-DNESP32S3-BOX")]
@@ -35,7 +36,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run background daemon (Unix socket + Wi-Fi WebSocket + UDP discovery)
+    /// Run background daemon (Unix socket + Wi-Fi WebSocket + UDP discovery + USB serial)
     Daemon {
         #[arg(long, default_value_t = 8787)]
         ws_port: u16,
@@ -45,6 +46,16 @@ enum Command {
         socket: String,
         #[arg(long, default_value_t = 30)]
         done_hold_secs: u64,
+        /// USB serial mode: auto | off | /dev/cu.usbmodemXXXX
+        #[arg(long, default_value = "auto")]
+        usb: String,
+    },
+    /// Control USB serial transport on the running daemon (pause/resume for flashing)
+    Usb {
+        /// One of: pause, resume, status
+        action: String,
+        #[arg(long, default_value = "/tmp/agent-box-bridge.sock")]
+        socket: String,
     },
     /// Antigravity hook handler: reads stdin JSON, forwards over Unix socket, prints {}
     Hook {
@@ -158,6 +169,22 @@ fn run_status(socket_path: &str, as_json: bool) {
             std::process::exit(1);
         }
     };
+    if let Some(tr) = val.get("transport") {
+        let ws_clients = tr.get("wifi_ws_clients").and_then(|v| v.as_u64()).unwrap_or(0);
+        let usb_paused = tr.get("usb_paused").and_then(|v| v.as_bool()).unwrap_or(false);
+        let usb_desc = if usb_paused {
+            "paused".to_string()
+        } else if let Some(port) = tr.get("usb_port").and_then(|v| v.as_str()) {
+            port.to_string()
+        } else {
+            "idle".to_string()
+        };
+        let ws_label = if ws_clients == 1 { "client" } else { "clients" };
+        println!(
+            "Transport: USB ({}) | Wi-Fi WS ({} {})",
+            usb_desc, ws_clients, ws_label
+        );
+    }
     let running = val.get("running_count").and_then(|v| v.as_u64()).unwrap_or(0);
     let total = val.get("total_count").and_then(|v| v.as_u64()).unwrap_or(0);
     println!("Active: {} / Total: {}", running, total);
@@ -262,11 +289,44 @@ fn run_sim(
     );
 }
 
+fn run_usb_cmd(action: &str, socket_path: &str) {
+    let cmd = match action.to_lowercase().as_str() {
+        "pause" => "usb_pause",
+        "resume" => "usb_resume",
+        "status" => "usb_status",
+        other => {
+            eprintln!("Unknown usb action '{}'. Use: pause | resume | status", other);
+            std::process::exit(1);
+        }
+    };
+    let mut stream = match UnixStream::connect(socket_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Daemon not reachable at {}: {}", socket_path, e);
+            std::process::exit(1);
+        }
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1000)));
+    let req = format!("{{\"__cmd\":\"{}\"}}\n", cmd);
+    if stream.write_all(req.as_bytes()).is_err() || stream.flush().is_err() {
+        eprintln!("Failed sending {} command", cmd);
+        std::process::exit(1);
+    }
+    let mut resp = String::new();
+    if let Err(e) = stream.read_to_string(&mut resp) {
+        eprintln!("Failed reading response: {}", e);
+        std::process::exit(1);
+    }
+    println!("{}", resp.trim());
+}
+
 async fn run_daemon(
     ws_port: u16,
     discover_port: u16,
     socket_path: String,
     done_hold_secs: u64,
+    usb: String,
 ) -> std::io::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -291,19 +351,33 @@ async fn run_daemon(
     let creds = Arc::new(Mutex::new(init_creds));
 
     let state = Arc::new(Mutex::new(StateManager::new(done_hold_secs)));
-    let transport = Arc::new(WifiWsTransport::new(64));
+    let wifi_transport = Arc::new(WifiWsTransport::new(64));
+    let usb_transport = Arc::new(UsbSerialTransport::new(64));
+    let transport = Arc::new(TransportHub::new(
+        Arc::clone(&wifi_transport),
+        Arc::clone(&usb_transport),
+    ));
     let (device_tx, mut device_rx) = mpsc::channel::<DeviceMessage>(32);
 
     // Spawn WebSocket server
     {
-        let transport_c = Arc::clone(&transport);
+        let transport_c = Arc::clone(&wifi_transport);
         let state_c = Arc::clone(&state);
+        let device_tx_c = device_tx.clone();
         tokio::spawn(async move {
-            if let Err(e) = run_ws_server(ws_port, transport_c, state_c, device_tx).await {
+            if let Err(e) = run_ws_server(ws_port, transport_c, state_c, device_tx_c).await {
                 warn!("WebSocket server exited: {}", e);
             }
         });
     }
+
+    // Spawn USB Serial hotplug worker
+    spawn_usb_worker(
+        UsbMode::parse(&usb),
+        Arc::clone(&usb_transport),
+        Arc::clone(&state),
+        device_tx.clone(),
+    );
 
     // Spawn UDP discovery responder
     tokio::spawn(async move {
@@ -333,6 +407,7 @@ async fn run_daemon(
                         let (ts, tz_offset_s) = now_ts_and_tz();
                         transport_c.broadcast(&ServerMessage::Heartbeat { ts, tz_offset_s });
                     }
+                    DeviceMessage::UsbHello { .. } => {}
                 }
             }
         });
@@ -382,17 +457,60 @@ async fn run_daemon(
                             continue;
                         }
                         if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-                            if v.get("__cmd").and_then(|x| x.as_str()) == Some("status") {
-                                let report = {
-                                    let mgr = state_c.lock().await;
-                                    mgr.status_report()
-                                };
-                                if let Ok(mut json_line) = serde_json::to_string(&report) {
-                                    json_line.push('\n');
-                                    let _ = write_half.write_all(json_line.as_bytes()).await;
-                                    let _ = write_half.flush().await;
+                            match v.get("__cmd").and_then(|x| x.as_str()) {
+                                Some("status") => {
+                                    let mut report = {
+                                        let mgr = state_c.lock().await;
+                                        mgr.status_report()
+                                    };
+                                    if let Some(obj) = report.as_object_mut() {
+                                        obj.insert("transport".to_string(), transport_c.status_json());
+                                    }
+                                    if let Ok(mut json_line) = serde_json::to_string(&report) {
+                                        json_line.push('\n');
+                                        let _ = write_half.write_all(json_line.as_bytes()).await;
+                                        let _ = write_half.flush().await;
+                                    }
+                                    break;
                                 }
-                                break;
+                                Some("usb_pause") => {
+                                    transport_c.usb.set_paused(true);
+                                    info!("USB serial paused via control command");
+                                    let mut resp = transport_c.status_json();
+                                    if let Some(obj) = resp.as_object_mut() {
+                                        obj.insert("ok".to_string(), Value::Bool(true));
+                                    }
+                                    if let Ok(mut json_line) = serde_json::to_string(&resp) {
+                                        json_line.push('\n');
+                                        let _ = write_half.write_all(json_line.as_bytes()).await;
+                                        let _ = write_half.flush().await;
+                                    }
+                                    break;
+                                }
+                                Some("usb_resume") => {
+                                    transport_c.usb.set_paused(false);
+                                    info!("USB serial resumed via control command");
+                                    let mut resp = transport_c.status_json();
+                                    if let Some(obj) = resp.as_object_mut() {
+                                        obj.insert("ok".to_string(), Value::Bool(true));
+                                    }
+                                    if let Ok(mut json_line) = serde_json::to_string(&resp) {
+                                        json_line.push('\n');
+                                        let _ = write_half.write_all(json_line.as_bytes()).await;
+                                        let _ = write_half.flush().await;
+                                    }
+                                    break;
+                                }
+                                Some("usb_status") => {
+                                    let resp = transport_c.status_json();
+                                    if let Ok(mut json_line) = serde_json::to_string(&resp) {
+                                        json_line.push('\n');
+                                        let _ = write_half.write_all(json_line.as_bytes()).await;
+                                        let _ = write_half.flush().await;
+                                    }
+                                    break;
+                                }
+                                _ => {}
                             }
                         }
                         match parse_socket_line(trimmed) {
@@ -484,6 +602,9 @@ fn main() {
         Command::Status { socket, json } => {
             run_status(&socket, json);
         }
+        Command::Usb { action, socket } => {
+            run_usb_cmd(&action, &socket);
+        }
         Command::Sim {
             state,
             workspace,
@@ -510,12 +631,14 @@ fn main() {
             discover_port,
             socket,
             done_hold_secs,
+            usb,
         } => {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
                 .expect("failed to start tokio runtime");
-            if let Err(e) = rt.block_on(run_daemon(ws_port, discover_port, socket, done_hold_secs))
+            if let Err(e) =
+                rt.block_on(run_daemon(ws_port, discover_port, socket, done_hold_secs, usb))
             {
                 eprintln!("Daemon error: {}", e);
                 std::process::exit(1);

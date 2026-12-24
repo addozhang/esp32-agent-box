@@ -82,6 +82,13 @@ void buddy_state_set_bridge(bool ok, const char *bridge_ip)
     xSemaphoreGive(s_lock);
 }
 
+void buddy_state_set_transport(bool is_usb)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_snap.transport_is_usb = is_usb;
+    xSemaphoreGive(s_lock);
+}
+
 void buddy_state_set_muted(bool muted)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);

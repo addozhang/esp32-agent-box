@@ -11,6 +11,7 @@ idf_component_register(
         "core/buddy_state.c"
         "audio/chime_player.c"
         "net/net_manager.c"
+        "net/usb_transport.c"
         "ui/ui_gfx.c"
         "ui/ui_style_b.c"
         "ui/ui_style_d.c"
@@ -18,6 +19,7 @@ idf_component_register(
         "."
     REQUIRES
         driver
+        esp_driver_usb_serial_jtag
         esp_lcd
         esp_wifi
         esp_http_server

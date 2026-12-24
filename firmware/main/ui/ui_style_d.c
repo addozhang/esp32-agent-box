@@ -230,7 +230,7 @@ static void draw_idle_clock(const buddy_snapshot_t *snap, int64_t now_ms, float 
     gfx_fill_round_rect(18, 224, 204, 70, 12, C_PANEL_BG);
     gfx_draw_round_rect(18, 224, 204, 70, 12, snap->ap_mode ? C_CYAN : C_BORDER_DIM);
 
-    if (snap->ap_mode) {
+    if (snap->ap_mode && !snap->transport_is_usb) {
         gfx_draw_text_center(233, "AP: AgentBox-Setup", 1, C_CYAN);
         gfx_draw_text_center(251, "PASS: 12345678", 1, C_CREAM);
         gfx_draw_text_center(269, "http://192.168.4.1", 1, C_AMBER_MID);
@@ -239,22 +239,24 @@ static void draw_idle_clock(const buddy_snapshot_t *snap, int64_t now_ms, float 
 
     char line1[32];
     char line2[32];
-    if (!snap->wifi_ok) {
+    if (snap->bridge_ok) {
+        if (snap->running_count > 0) {
+            snprintf(line1, sizeof(line1), "%u ACTIVE / %u TOTAL",
+                     (unsigned)snap->running_count, (unsigned)snap->sessions_count);
+            strlcpy(line2, "K1 TO VIEW ACTIVE", sizeof(line2));
+        } else if (snap->sessions_count > 0) {
+            snprintf(line1, sizeof(line1), "0 ACTIVE / %u READY", (unsigned)snap->sessions_count);
+            strlcpy(line2, "WAITING HOOK EVENT", sizeof(line2));
+        } else {
+            strlcpy(line1, snap->transport_is_usb ? "USB BRIDGE READY" : "BRIDGE CONNECTED", sizeof(line1));
+            strlcpy(line2, "WAITING HOOK EVENT", sizeof(line2));
+        }
+    } else if (!snap->wifi_ok) {
         strlcpy(line1, "CONNECTING WI-FI", sizeof(line1));
-        strlcpy(line2, "PLEASE WAIT...", sizeof(line2));
-    } else if (!snap->bridge_ok) {
+        strlcpy(line2, "OR PLUG USB CABLE", sizeof(line2));
+    } else {
         strlcpy(line1, "SEARCHING BRIDGE", sizeof(line1));
         snprintf(line2, sizeof(line2), "IP %s", snap->ip_str);
-    } else if (snap->running_count > 0) {
-        snprintf(line1, sizeof(line1), "%u ACTIVE / %u TOTAL",
-                 (unsigned)snap->running_count, (unsigned)snap->sessions_count);
-        strlcpy(line2, "K1 TO VIEW ACTIVE", sizeof(line2));
-    } else if (snap->sessions_count > 0) {
-        snprintf(line1, sizeof(line1), "0 ACTIVE / %u READY", (unsigned)snap->sessions_count);
-        strlcpy(line2, "WAITING HOOK EVENT", sizeof(line2));
-    } else {
-        strlcpy(line1, "BRIDGE CONNECTED", sizeof(line1));
-        strlcpy(line2, "WAITING HOOK EVENT", sizeof(line2));
     }
 
     gfx_draw_text_center(242, line1, 1, snap->running_count > 0 ? C_CYAN : C_CREAM);
@@ -437,7 +439,7 @@ void ui_style_d_render(const buddy_snapshot_t *snap, int64_t now_ms)
     draw_top_bar(snap);
 
     float t = (float)now_ms / 1000.0f;
-    if (snap->status == AGENT_IDLE || snap->ap_mode) {
+    if (snap->status == AGENT_IDLE || (snap->ap_mode && !snap->transport_is_usb)) {
         draw_idle_clock(snap, now_ms, t);
     } else {
         draw_active_dashboard(snap, now_ms, t);

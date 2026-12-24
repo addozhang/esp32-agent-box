@@ -213,17 +213,18 @@ static void draw_trace_b(const buddy_snapshot_t *snap, int64_t now_ms, uint16_t 
 {
     gfx_draw_text(12, 113, ">> LIVE TRACE", 1, B_CYAN);
 
-    const char *b_stat = snap->ap_mode   ? "AP MODE"
-                       : !snap->wifi_ok  ? "NO WIFI"
-                       : snap->bridge_ok ? "HOOK:OK"
-                                         : "SEARCH..";
+    const char *b_stat = (snap->bridge_ok && snap->transport_is_usb) ? "USB:OK"
+                       : snap->bridge_ok                             ? "HOOK:OK"
+                       : snap->ap_mode                               ? "AP MODE"
+                       : !snap->wifi_ok                              ? "NO WIFI"
+                                                                     : "SEARCH..";
     uint16_t b_col = snap->bridge_ok ? B_GREEN : B_AMBER;
     int bw = gfx_measure_text(b_stat, 1);
     gfx_draw_text(228 - bw, 113, b_stat, 1, b_col);
 
     gfx_fill_rect(10, 124, 220, 1, B_BORDER_DIM);
 
-    if (snap->ap_mode) {
+    if (snap->ap_mode && !snap->transport_is_usb) {
         gfx_draw_text_md_clipped(14, 134, 14, 226, "AP: AgentBox-Setup", B_CYAN);
         gfx_draw_text_md_clipped(14, 156, 14, 226, "PASS: 12345678", B_BRIGHT);
         gfx_draw_text_md_clipped(14, 178, 14, 226, "http://192.168.4.1", B_AMBER);

@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-基于正点原子 **ATK-DNESP32S3-BOX**（风格 D：暖琥珀复古点阵时钟牌，内置可切换的风格 B 极客终端 HUD）的通用 Coding Agent 桌面实时状态伴侣。内置 **Antigravity** Hook 适配器与 **DeepSeek Harness (`dsh`)** 原生插件，通过通用 NDJSON 协议与 `Transport` 抽象支持多 Harness 共存及 USB 串口双模扩展。
+基于正点原子 **ATK-DNESP32S3-BOX**（风格 D：暖琥珀复古点阵时钟牌，内置可切换的风格 B 极客终端 HUD）的通用 Coding Agent 桌面实时状态伴侣。内置 **Antigravity** Hook 适配器与 **DeepSeek Harness (`dsh`)** 原生插件，通过通用 NDJSON 协议支持 **Wi-Fi WebSocket + USB 串口双模**（USB 优先、拔线毫秒级切换 Wi-Fi）。
 
 ## 效果预览
 
@@ -46,7 +46,7 @@
   - 维护多会话状态机（稳态不抢屏、`DONE!` / `ERR!` 高优抢占、`Done` 后新会话让位、`Idle` 3 分钟清理、`fullyIdle: false` 子任务保活）。
   - 标题解析完全不读取任何本地数据库：优先使用 Harness 事件直传标题（如 `dsh` 的 `session/title` 或显式 `title` 字段），Antigravity 在提供 LS 凭证时调用 `GetConversation` API，否则回退显示仓库名。
   - 所有会话统一使用 `<harness>:<id>` 命名空间隔离（如 `agy:<uuid>`、`dsh:<session>`），并在协议与 `agent-box-bridge status` 中显式携带 `harness` 字段。
-  - 通过统一的 `Transport` 抽象输出 NDJSON 协议：当前使用 UDP `:8788` 自动发现（全局 + 子网定向广播）与 WebSocket `:8787`，并预留 USB 串口扩展。
+  - 通过统一的 `TransportHub` 输出 NDJSON 协议：同时支持 **Wi-Fi**（UDP `:8788` 全局 + 子网定向广播发现与 WebSocket `:8787`）与 **USB 串口**（`--usb auto|off|PATH`，ESP32-S3 原生 USB-Serial/JTAG `0x303A:0x1001` 上使用 `@@AGB ` 帧前缀与被动握手，零复位连接并支持 `usb_bye` 无缝暂停）。
 - **ESP32-S3 固件层（`firmware/`）**：
   - ST7789 240×320 竖屏：待机显示复古点阵时钟，工作态显示状态灯阵、独立跑马灯与 `7×12` Menlo 工具行，并在底栏展示高对比度实心彩色 Harness 徽章（`AGY` / `DSH` / `CLD` / `CDX`）。
   - NS4168 24kHz I²S：软限幅合成提示音（`Done` 上行三和弦 / `Error` 下行双音）。
@@ -143,20 +143,31 @@ dsh plugin --profile web add "$(pwd)/harnesses/dsh"
 
 ### 4. 构建与烧录 ESP32-S3 固件
 
-> 注意：更新固件时**不要执行 `erase-flash`**，以保留 NVS 中已保存的 Wi-Fi 凭证、静音、主题与旋转极性设置。
+> 注意：更新固件时**不要执行 `erase-flash`**，以保留 NVS 中已保存的 Wi-Fi 凭证、静音、主题与旋转极性设置。烧录前先暂停守护进程的 USB 通道以释放串口（期间板子会自动切回 Wi-Fi）。
 
 ```bash
+# 无感释放串口，无需停止守护进程
+agent-box-bridge usb pause
+
 source ~/esp/v5.5.x/esp-idf/export.sh
 cd firmware
 idf.py build
 idf.py -p /dev/cu.usbmodemXXXX -b 460800 flash
+
+# 烧录完成后恢复 USB 接管（零复位）
+agent-box-bridge usb resume
 ```
 
 ### 5. 查看状态与模拟测试
 
 ```bash
-# 查看当前 Active / Total 会话列表（加 --json 输出原始 JSON）
+# 查看链路（USB / Wi-Fi WS）与当前 Active / Total 会话列表（加 --json 输出原始 JSON）
 agent-box-bridge status
+
+# 控制 USB 串口通道（烧录前释放或查看状态）
+agent-box-bridge usb status
+agent-box-bridge usb pause
+agent-box-bridge usb resume
 
 agent-box-bridge sim thinking --workspace demo-app --title "Demo Session"
 agent-box-bridge sim tool --workspace demo-app --title "中文点阵标题与滚动测试" --tool run_command --arg "cargo test --lib"

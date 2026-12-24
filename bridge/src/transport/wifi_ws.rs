@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
@@ -13,16 +14,39 @@ use crate::transport::Transport;
 
 pub struct WifiWsTransport {
     tx: broadcast::Sender<String>,
+    clients: Arc<AtomicUsize>,
 }
 
 impl WifiWsTransport {
     pub fn new(capacity: usize) -> Self {
         let (tx, _) = broadcast::channel(capacity);
-        Self { tx }
+        Self {
+            tx,
+            clients: Arc::new(AtomicUsize::new(0)),
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<String> {
         self.tx.subscribe()
+    }
+
+    pub fn client_count(&self) -> usize {
+        self.clients.load(Ordering::Relaxed)
+    }
+}
+
+struct WsClientGuard(Arc<AtomicUsize>);
+
+impl WsClientGuard {
+    fn enter(counter: Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(counter)
+    }
+}
+
+impl Drop for WsClientGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -75,6 +99,7 @@ async fn handle_client(
         }
     };
     info!("ESP32 client connected: {}", peer);
+    let _client_guard = WsClientGuard::enter(Arc::clone(&transport.clients));
 
     let (mut ws_sink, mut ws_source) = ws_stream.split();
     let mut rx = transport.subscribe();

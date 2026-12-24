@@ -60,6 +60,7 @@ void buddy_state_get(buddy_snapshot_t *out);
 
 void buddy_state_set_wifi(bool ok, bool ap_mode, const char *ip_str);
 void buddy_state_set_bridge(bool ok, const char *bridge_ip);
+void buddy_state_set_transport(bool is_usb);
 void buddy_state_set_muted(bool muted);
 void buddy_state_show_toast(const char *text, int64_t duration_ms);
 void buddy_state_dismiss_alert(void);

@@ -1,4 +1,5 @@
 #include "net/net_manager.h"
+#include "net/usb_transport.h"
 #include "app_config.h"
 #include "audio/chime_player.h"
 #include "core/buddy_state.h"
@@ -259,7 +260,9 @@ static void enter_ap_setup_internal(void)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
     buddy_state_set_wifi(false, true, "192.168.4.1");
-    buddy_state_set_bridge(false, "");
+    if (!usb_transport_is_connected()) {
+        buddy_state_set_bridge(false, "");
+    }
 
     if (!s_httpd) {
         httpd_config_t hcfg = HTTPD_DEFAULT_CONFIG();
@@ -307,7 +310,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_ws_ok   = false;
         if (s_ap_mode) return;
         buddy_state_set_wifi(false, false, "0.0.0.0");
-        buddy_state_set_bridge(false, "");
+        if (!usb_transport_is_connected()) {
+            buddy_state_set_bridge(false, "");
+        }
         s_retry_cnt++;
         int delay_ms = (s_retry_cnt < 5) ? 1000 : 2500;
         s_next_reconnect_ms = (esp_timer_get_time() / 1000LL) + delay_ms;
@@ -358,7 +363,10 @@ static void ws_event_handler(void *arg, esp_event_base_t base, int32_t event_id,
     case WEBSOCKET_EVENT_CONNECTED:
         s_ws_ok = true;
         s_ws_rx_len = 0;
-        buddy_state_set_bridge(true, s_bridge_ip);
+        if (!usb_transport_is_connected()) {
+            buddy_state_set_transport(false);
+            buddy_state_set_bridge(true, s_bridge_ip);
+        }
         ESP_LOGI(TAG, "Connected to bridge ws://%s:%d/ws", s_bridge_ip, s_bridge_port);
         break;
     case WEBSOCKET_EVENT_DISCONNECTED:
@@ -366,9 +374,14 @@ static void ws_event_handler(void *arg, esp_event_base_t base, int32_t event_id,
     case WEBSOCKET_EVENT_ERROR:
         s_ws_ok = false;
         s_ws_rx_len = 0;
-        buddy_state_set_bridge(false, s_bridge_ip);
+        if (!usb_transport_is_connected()) {
+            buddy_state_set_bridge(false, s_bridge_ip);
+        }
         break;
     case WEBSOCKET_EVENT_DATA:
+        if (usb_transport_is_connected()) {
+            break; /* USB takes priority; prevent duplicate alerts */
+        }
         if (data->op_code == 0x01 && data->data_ptr && data->data_len > 0) {
             process_ndjson_chunk(data->data_ptr, (size_t)data->data_len);
             if (data->payload_offset + data->data_len >= data->payload_len && s_ws_rx_len > 0) {
@@ -444,10 +457,30 @@ static void bridge_client_task(void *arg)
 {
     (void)arg;
     int64_t last_connected_ms = 0;
+    bool prev_usb_active = false;
 
     while (1) {
         if (s_ap_request && !s_ap_mode) {
             enter_ap_setup_internal();
+        }
+
+        if (usb_transport_is_connected()) {
+            if (s_ws) {
+                stop_ws_client();
+                ESP_LOGI(TAG, "Paused Wi-Fi WebSocket (USB link active)");
+            }
+            prev_usb_active = true;
+            s_sta_start_ms = esp_timer_get_time() / 1000LL; /* Defer Wi-Fi AP fallback while USB works */
+            buddy_state_set_transport(true);
+            buddy_state_set_bridge(true, "USB");
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        } else if (prev_usb_active) {
+            prev_usb_active = false;
+            last_connected_ms = 0;
+            if (s_wifi_ok && !s_ap_mode) {
+                buddy_state_show_toast("USB -> WIFI", 1400);
+            }
         }
 
         if (s_ap_mode) {
@@ -524,6 +557,9 @@ static void bridge_client_task(void *arg)
 
 esp_err_t net_manager_start(void)
 {
+    /* Start USB Serial transport immediately so unconfigured boards are plug-and-play over USB */
+    (void)usb_transport_start();
+
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
@@ -532,6 +568,7 @@ esp_err_t net_manager_start(void)
 
     if (!config_store_has_wifi()) {
         enter_ap_setup_internal();
+        xTaskCreate(bridge_client_task, "bridge_ws", 6144, NULL, 5, NULL);
         return ESP_OK;
     }
 
@@ -560,7 +597,11 @@ esp_err_t net_manager_start(void)
 
 bool net_send_device_action(const char *action)
 {
-    if (!action || !s_ws || !s_ws_ok || !esp_websocket_client_is_connected(s_ws)) {
+    if (!action) return false;
+    if (usb_transport_is_connected()) {
+        return usb_transport_send_action(action);
+    }
+    if (!s_ws || !s_ws_ok || !esp_websocket_client_is_connected(s_ws)) {
         return false;
     }
     char msg[96];

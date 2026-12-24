@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A universal Coding Agent desktop status companion built for the **ALIENTEK ATK-DNESP32S3-BOX** (default **Style D: Warm Amber Retro Dot-Matrix** clock, with a switchable **Style B: Neo-Terminal HUD**). It ships with a built-in **Antigravity** hook adapter and a zero-dependency **DeepSeek Harness (`dsh`)** native plugin, using a generic NDJSON protocol and a `Transport` abstraction for multi-harness coexistence and future USB serial dual-mode support.
+A universal Coding Agent desktop status companion built for the **ALIENTEK ATK-DNESP32S3-BOX** (default **Style D: Warm Amber Retro Dot-Matrix** clock, with a switchable **Style B: Neo-Terminal HUD**). It ships with a built-in **Antigravity** hook adapter and a zero-dependency **DeepSeek Harness (`dsh`)** native plugin, using a generic NDJSON protocol over **Wi-Fi WebSocket + USB Serial dual-mode** (USB priority with automatic Wi-Fi failover).
 
 ## Preview
 
@@ -46,7 +46,7 @@ A universal Coding Agent desktop status companion built for the **ALIENTEK ATK-D
   - Manages the multi-session state machine (steady focus without screen stealing, `DONE!` / `ERR!` high-priority preemption, yielding after `Done`, 3-minute `Idle` eviction, and `fullyIdle: false` subtask keep-alive).
   - **Zero local DB reads**: Title resolution prefers explicit event titles (such as `dsh`'s `session/title` or a direct `title` field), calls the `GetConversation` API for Antigravity when LS credentials are provided, and otherwise falls back to the workspace name.
   - Isolates all sessions with `<harness>:<id>` namespaced IDs (e.g., `agy:<uuid>`, `dsh:<session>`) and carries an explicit `harness` field across the wire protocol and `agent-box-bridge status`.
-  - Streams NDJSON through a unified `Transport` abstraction: currently UDP `:8788` auto-discovery (global + directed subnet broadcast) and WebSocket `:8787`, with USB serial reserved for dual-mode expansion.
+  - Streams NDJSON through a unified `TransportHub`: supports **Wi-Fi** (UDP `:8788` global + directed subnet broadcast discovery and WebSocket `:8787`) and **USB Serial** (`--usb auto|off|PATH`, passive `@@AGB ` handshake on ESP32-S3 USB-Serial/JTAG `0x303A:0x1001` with zero-reset open and `usb_bye` clean pause).
 - **ESP32-S3 Firmware (`firmware/`)**:
   - ST7789 240×320 portrait display: retro dot-matrix clock when idle, animated LED status matrix, independent marquee title, `7×12` Menlo tool line, and high-contrast solid colored harness pill badges (`AGY` / `DSH` / `CLD` / `CDX`) in the footer.
   - NS4168 24kHz I²S: soft-clipped synthesized chimes (ascending triad for `Done`, descending dual-tone for `Error`).
@@ -143,20 +143,31 @@ Other harnesses can stream generic NDJSON lines containing a `"harness"` field d
 
 ### 4. Build and Flash the ESP32-S3 Firmware
 
-> Note: When updating firmware, **do NOT run `erase-flash`** so that saved Wi-Fi credentials, mute state, theme, and rotation polarity in NVS are preserved.
+> Note: When updating firmware, **do NOT run `erase-flash`** so that saved Wi-Fi credentials, mute state, theme, and rotation polarity in NVS are preserved. Pause the daemon's USB worker first so it releases the serial port cleanly (the board automatically fails over to Wi-Fi while paused).
 
 ```bash
+# Release the serial port cleanly without stopping the daemon
+agent-box-bridge usb pause
+
 source ~/esp/v5.5.x/esp-idf/export.sh
 cd firmware
 idf.py build
 idf.py -p /dev/cu.usbmodemXXXX -b 460800 flash
+
+# Hand the serial port back to the daemon (zero-reset takeover)
+agent-box-bridge usb resume
 ```
 
 ### 5. Status & Simulation
 
 ```bash
-# Inspect active / total sessions (add --json for raw JSON output)
+# Inspect transport (USB / Wi-Fi WS) and active / total sessions (add --json for raw JSON output)
 agent-box-bridge status
+
+# Control USB serial transport (useful before flashing or checking link state)
+agent-box-bridge usb status
+agent-box-bridge usb pause
+agent-box-bridge usb resume
 
 agent-box-bridge sim thinking --workspace demo-app --title "Demo Session"
 agent-box-bridge sim tool --workspace demo-app --title "CJK Dot-Matrix Title & Marquee Test" --tool run_command --arg "cargo test --lib"

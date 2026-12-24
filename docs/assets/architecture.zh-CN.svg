@@ -117,7 +117,7 @@
   <rect x="320" y="398" width="260" height="74" rx="10" fill="#1F1910" stroke="#F59E0B" stroke-width="1.5"/>
   <text x="334" y="420" class="ui" font-size="12.5" font-weight="700" fill="#FEF3C7">Transport 传输抽象</text>
   <text x="334" y="438" class="ui" font-size="10" fill="#FBBF24">统一 NDJSON 帧封装与心跳同步</text>
-  <text x="334" y="455" class="mono" font-size="9.5" fill="#D97706">Wi-Fi WS 已启用  |  USB 串口预留</text>
+  <text x="334" y="455" class="mono" font-size="9.5" fill="#FBBF24">Wi-Fi WS + USB 串口双模在线</text>
 
   <!-- Clean bypass lane inside Col 2 (Card 2A -> Card 2D when title unchanged) -->
   <path d="M 580 164 L 598 164 L 598 435 L 583 435" fill="none" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-slate)"/>
@@ -129,9 +129,10 @@
   <text x="656" y="241" class="mono" font-size="9.5" font-weight="700" fill="#F59E0B" text-anchor="middle">WS :8787</text>
   <text x="656" y="266" class="ui" font-size="9.5" fill="#94A3B8" text-anchor="middle">局域网发现</text>
 
-  <line x1="616" y1="435" x2="692" y2="435" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr-slate)"/>
-  <text x="656" y="425" class="ui" font-size="9.5" fill="#94A3B8" text-anchor="middle">USB 串口</text>
-  <text x="656" y="451" class="ui" font-size="9.5" fill="#64748B" text-anchor="middle">(预留双模)</text>
+  <line x1="616" y1="435" x2="692" y2="435" stroke="#38BDF8" stroke-width="2" marker-end="url(#arr-cyan)"/>
+  <text x="656" y="413" class="ui" font-size="9.5" font-weight="700" fill="#38BDF8" text-anchor="middle">USB 串口</text>
+  <text x="656" y="426" class="mono" font-size="8.5" fill="#7DD3FC" text-anchor="middle">@@AGB NDJSON</text>
+  <text x="656" y="451" class="ui" font-size="9.5" fill="#38BDF8" text-anchor="middle">(优先链路)</text>
 
   <!-- ==================== Column 3: ESP32-S3 Firmware ==================== -->
   <rect x="696" y="70" width="240" height="416" rx="12" fill="#17120C" stroke="#F59E0B" stroke-width="1.5"/>
@@ -141,8 +142,8 @@
 
   <!-- Card 3A: Network & SoftAP -->
   <rect x="712" y="126" width="208" height="72" rx="10" fill="#201810" stroke="#452A10" stroke-width="1.5"/>
-  <text x="726" y="147" class="ui" font-size="12.5" font-weight="700" fill="#FEF3C7">网络与 SoftAP 配网</text>
-  <text x="726" y="165" class="ui" font-size="10" fill="#CBD5E1">Wi-Fi STA + WS 自动发现重连</text>
+  <text x="726" y="147" class="ui" font-size="12.5" font-weight="700" fill="#FEF3C7">Wi-Fi / USB 双模连接</text>
+  <text x="726" y="165" class="ui" font-size="10" fill="#CBD5E1">USB 串口优先 + WS 自动切换</text>
   <text x="726" y="182" class="mono" font-size="9.5" fill="#38BDF8">AgentBox-Setup 配网门户</text>
 
   <!-- Card 3B: ST7789 Display -->
