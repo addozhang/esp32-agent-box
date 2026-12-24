@@ -1,0 +1,17 @@
+# Rust build outputs
+bridge/target/
+
+# ESP-IDF build outputs & local config
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+
+# Local launchd plist (keep *.example tracked)
+launchd/*.plist
+
+# macOS / Editor
+.DS_Store
+*.swp
+.vscode/
+.idea/

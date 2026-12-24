@@ -1,0 +1,32 @@
+{
+  "name": "dsh-agent-box",
+  "version": "0.1.0",
+  "description": "AgentBox hardware desk-companion plugin for DeepSeek Harness (dsh).",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": "^0.3.0-alpha.1 || ^0.3.0"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

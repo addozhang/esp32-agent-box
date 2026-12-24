@@ -1,0 +1,56 @@
+{
+  "agent-box": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/agent-box-bridge hook",
+        "timeout": 2
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/agent-box-bridge hook",
+        "timeout": 2
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/agent-box-bridge hook",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.local/bin/agent-box-bridge hook",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/agent-box-bridge hook",
+        "timeout": 2
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "~/.local/bin/agent-box-bridge hook",
+        "timeout": 2
+      }
+    ]
+  }
+}

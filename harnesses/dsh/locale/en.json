@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AgentBox",
+    "description": "Streams live DeepSeek Harness session status, titles, and tool activity to AgentBox over a local Unix socket."
+  }
+}

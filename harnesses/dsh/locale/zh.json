@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AgentBox",
+    "description": "通过本地 Unix Socket 将 DeepSeek Harness 会话状态、标题与工具调用实时推送至 AgentBox 桌面伴侣。"
+  }
+}

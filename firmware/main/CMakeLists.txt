@@ -1,0 +1,30 @@
+idf_component_register(
+    SRCS
+        "main.c"
+        "bsp/board.c"
+        "bsp/board_lcd.c"
+        "bsp/board_audio.c"
+        "bsp/board_imu.c"
+        "bsp/board_ap3216c.c"
+        "bsp/board_touch.c"
+        "core/config_store.c"
+        "core/buddy_state.c"
+        "audio/chime_player.c"
+        "net/net_manager.c"
+        "ui/ui_gfx.c"
+        "ui/ui_style_b.c"
+        "ui/ui_style_d.c"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        driver
+        esp_lcd
+        esp_wifi
+        esp_http_server
+        nvs_flash
+        esp_websocket_client
+        esp_codec_dev
+        json
+        esp_timer
+        mbedtls
+)
