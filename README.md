@@ -35,36 +35,7 @@ A universal Coding Agent desktop status companion built for the **ALIENTEK ATK-D
 
 ### Architecture Diagram
 
-```mermaid
-flowchart TD
-    AGENT["Coding Agent Harness (Antigravity Hook / DeepSeek Harness dsh)"]
-    HOOK["agent-box-bridge hook (Rust, < 5ms) / dsh-agent-box plugin"]
-    UDS["Unix Domain Socket (/tmp/agent-box-bridge.sock)"]
-
-    subgraph DAEMON["com.agent-box.bridge (macOS launchd daemon)"]
-        STATE["Multi-session State Machine (steady focus / preemption / subtask keep-alive)"]
-        TITLE["Title Resolver (event title / GetConversation API)"]
-        BITMAP["1-bit CJK Bitmap Renderer (STHeiti Medium.ttc)"]
-        TRANSPORT["Transport Abstraction (NDJSON protocol)"]
-        STATE --> TITLE --> BITMAP --> TRANSPORT
-        STATE --> TRANSPORT
-    end
-
-    subgraph ESP["ATK-DNESP32S3-BOX (ESP-IDF v5.5.x)"]
-        NET["Wi-Fi STA / SoftAP + WebSocket Client"]
-        LCD["ST7789 240x320 Portrait (Style D / Style B)"]
-        AUDIO["NS4168 24kHz I2S Chimes"]
-        IMU["QMI8658A 180° Auto-Rotate + Buttons / Touch"]
-        NET --> LCD
-        NET --> AUDIO
-        IMU --> LCD
-    end
-
-    AGENT -->|"stdin JSON"| HOOK
-    HOOK --> UDS --> STATE
-    TRANSPORT -->|"UDP :8788 discovery + WebSocket :8787"| NET
-    TRANSPORT -.->|"USB serial dual-mode reserved"| NET
-```
+![AgentBox Architecture](docs/assets/architecture.svg)
 
 ### Components
 
@@ -200,4 +171,4 @@ agent-box-bridge sim error --workspace demo-app
 - `firmware/`: Self-contained ESP-IDF v5.5.x project (LCD / Touch / Audio / IMU / XL9555 BSP, SoftAP provisioning portal, and Style D / Style B renderers).
 - `hooks/hooks.example.json`: Global hook configuration template (`~/.gemini/config/hooks.json`).
 - `launchd/com.agent-box.bridge.plist.example`: macOS `launchd` auto-start plist template.
-- `docs/assets/`: Demo GIFs for the README (Style D standby / multi-state & harness badges / Style B terminal HUD).
+- `docs/assets/`: README demo GIFs (Style D standby / multi-state & harness badges / Style B terminal HUD) and SVG architecture diagrams.

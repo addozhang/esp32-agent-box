@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="title desc">
+  <title id="title">AgentBox 系统架构</title>
+  <desc id="desc">展示 Harness 接入层、Rust Bridge 常驻守护进程与 ESP32-S3 固件的三栏架构图。</desc>
+
+  <defs>
+    <style>
+      .ui { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+    </style>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#38BDF8"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#F59E0B"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+    <marker id="arr-sub" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#94A3B8"/>
+    </marker>
+  </defs>
+
+  <!-- Outer card background -->
+  <rect x="1" y="1" width="958" height="538" rx="16" fill="#0D1117" stroke="#263042" stroke-width="2"/>
+
+  <!-- Subtle dot grid backdrop matching Style D -->
+  <g fill="#161D2A">
+    <circle cx="40" cy="64" r="1"/><circle cx="80" cy="64" r="1"/><circle cx="120" cy="64" r="1"/><circle cx="160" cy="64" r="1"/>
+    <circle cx="800" cy="64" r="1"/><circle cx="840" cy="64" r="1"/><circle cx="880" cy="64" r="1"/><circle cx="920" cy="64" r="1"/>
+  </g>
+
+  <!-- Header bar -->
+  <text x="28" y="38" class="ui" font-size="18" font-weight="700" fill="#F8FAFC">AgentBox 系统架构</text>
+  <text x="932" y="37" class="ui" font-size="11" fill="#94A3B8" text-anchor="end">零本地 DB 读取  |  多 Harness 通用协议  |  ESP32-S3</text>
+  <line x1="24" y1="52" x2="936" y2="52" stroke="#1E293B" stroke-width="1.5"/>
+
+  <!-- ==================== Column 1: Harness Layer ==================== -->
+  <rect x="24" y="70" width="224" height="416" rx="12" fill="#111824" stroke="#334155" stroke-width="1.5"/>
+  <rect x="40" y="84" width="144" height="22" rx="6" fill="#1E293B"/>
+  <text x="112" y="99" class="ui" font-size="10.5" font-weight="700" fill="#E2E8F0" text-anchor="middle">1. HARNESS 接入层</text>
+
+  <!-- Card 1A: Antigravity -->
+  <rect x="40" y="122" width="192" height="96" rx="10" fill="#171C26" stroke="#3B4559" stroke-width="1.5"/>
+  <rect x="40" y="122" width="5" height="96" rx="2.5" fill="#F59E0B"/>
+  <rect x="54" y="135" width="38" height="17" rx="4" fill="#F59E0B"/>
+  <text x="73" y="147" class="mono" font-size="10" font-weight="700" fill="#0B0907" text-anchor="middle">AGY</text>
+  <text x="100" y="148" class="ui" font-size="13" font-weight="700" fill="#F8FAFC">Antigravity</text>
+  <text x="54" y="172" class="mono" font-size="10" fill="#CBD5E1">hooks.json -&gt; hook 命令</text>
+  <text x="54" y="189" class="mono" font-size="10" fill="#94A3B8">agent-box-bridge hook</text>
+  <text x="54" y="206" class="ui" font-size="10" fill="#F59E0B">&lt; 5ms 同步转发 stdin JSON</text>
+
+  <!-- Card 1B: DeepSeek Harness -->
+  <rect x="40" y="234" width="192" height="96" rx="10" fill="#171C26" stroke="#3B4559" stroke-width="1.5"/>
+  <rect x="40" y="234" width="5" height="96" rx="2.5" fill="#38BDF8"/>
+  <rect x="54" y="247" width="38" height="17" rx="4" fill="#38BDF8"/>
+  <text x="73" y="259" class="mono" font-size="10" font-weight="700" fill="#0B0907" text-anchor="middle">DSH</text>
+  <text x="98" y="260" class="ui" font-size="12" font-weight="700" fill="#F8FAFC">DeepSeek Harness</text>
+  <text x="54" y="284" class="mono" font-size="10" fill="#CBD5E1">dsh-agent-box 插件</text>
+  <text x="54" y="301" class="ui" font-size="10" fill="#94A3B8">零依赖原生 Cordis 插件</text>
+  <text x="54" y="318" class="mono" font-size="10" fill="#38BDF8">session/event &amp; status</text>
+
+  <!-- Card 1C: Any Harness -->
+  <rect x="40" y="346" width="192" height="96" rx="10" fill="#151923" stroke="#A78BFA" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <rect x="54" y="359" width="52" height="17" rx="4" fill="#A78BFA"/>
+  <text x="80" y="371" class="mono" font-size="9.5" font-weight="700" fill="#0B0907" text-anchor="middle">NDJSON</text>
+  <text x="114" y="372" class="ui" font-size="13" font-weight="700" fill="#F8FAFC">其他 Harness</text>
+  <text x="54" y="396" class="mono" font-size="10" fill="#CBD5E1">CLD / CDX / 自定义</text>
+  <text x="54" y="413" class="ui" font-size="10" fill="#94A3B8">发送扁平 NDJSON 事件</text>
+  <text x="54" y="429" class="mono" font-size="10" fill="#A78BFA">显式携带 &quot;harness&quot; 字段</text>
+
+  <!-- Footer UDS path -->
+  <rect x="40" y="454" width="192" height="20" rx="5" fill="#0D131D"/>
+  <text x="136" y="468" class="mono" font-size="9.5" fill="#38BDF8" text-anchor="middle">/tmp/agent-box-bridge.sock</text>
+
+  <!-- Arrow Col 1 -> Col 2 -->
+  <line x1="248" y1="278" x2="300" y2="278" stroke="#38BDF8" stroke-width="2" marker-end="url(#arr-cyan)"/>
+  <text x="274" y="268" class="mono" font-size="10" font-weight="700" fill="#38BDF8" text-anchor="middle">UDS</text>
+  <text x="274" y="294" class="mono" font-size="9" fill="#94A3B8" text-anchor="middle">NDJSON</text>
+
+  <!-- ==================== Column 2: Rust Bridge Daemon ==================== -->
+  <rect x="304" y="70" width="312" height="416" rx="12" fill="#101A26" stroke="#38BDF8" stroke-width="1.5"/>
+  <rect x="320" y="84" width="196" height="22" rx="6" fill="#0C2D42"/>
+  <text x="418" y="99" class="ui" font-size="10.5" font-weight="700" fill="#38BDF8" text-anchor="middle">2. RUST BRIDGE（launchd 常驻）</text>
+  <text x="598" y="99" class="mono" font-size="9.5" fill="#64748B" text-anchor="end">daemon</text>
+  <text x="322" y="117" class="mono" font-size="9.5" fill="#94A3B8">com.agent-box.bridge</text>
+
+  <!-- Card 2A: State Machine -->
+  <rect x="320" y="126" width="260" height="76" rx="10" fill="#142233" stroke="#2D4A68" stroke-width="1.5"/>
+  <text x="334" y="147" class="ui" font-size="12.5" font-weight="700" fill="#F8FAFC">多会话状态机</text>
+  <text x="334" y="165" class="ui" font-size="10" fill="#CBD5E1">稳态不抢屏 · DONE!/ERR! 高优抢占</text>
+  <text x="334" y="180" class="ui" font-size="10" fill="#94A3B8">Idle 3 分钟清理 · 子任务保活</text>
+  <text x="334" y="194" class="mono" font-size="9.5" fill="#38BDF8">命名空间隔离: &lt;harness&gt;:&lt;id&gt;</text>
+
+  <!-- Down Arrow 2A -> 2B -->
+  <line x1="450" y1="202" x2="450" y2="218" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arr-sub)"/>
+
+  <!-- Card 2B: Title Resolver -->
+  <rect x="320" y="220" width="260" height="72" rx="10" fill="#142233" stroke="#2D4A68" stroke-width="1.5"/>
+  <text x="334" y="241" class="ui" font-size="12.5" font-weight="700" fill="#F8FAFC">标题解析（零本地 DB 读取）</text>
+  <text x="334" y="259" class="ui" font-size="10" fill="#CBD5E1">1. 事件直传标题（dsh / title 字段）</text>
+  <text x="334" y="275" class="ui" font-size="10" fill="#94A3B8">2. GetConversation API  3. 仓库名回退</text>
+
+  <!-- Down Arrow 2B -> 2C -->
+  <line x1="450" y1="292" x2="450" y2="308" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arr-sub)"/>
+
+  <!-- Card 2C: Bitmap Renderer -->
+  <rect x="320" y="310" width="260" height="70" rx="10" fill="#142233" stroke="#2D4A68" stroke-width="1.5"/>
+  <text x="334" y="331" class="ui" font-size="12.5" font-weight="700" fill="#F8FAFC">1-bit 中文点阵渲染</text>
+  <text x="334" y="349" class="ui" font-size="10" fill="#CBD5E1">宿主机光栅化供 LCD 独立跑马灯</text>
+  <text x="334" y="365" class="mono" font-size="9.5" fill="#94A3B8">字体: STHeiti Medium.ttc (1-bit)</text>
+
+  <!-- Down Arrow 2C -> 2D -->
+  <line x1="450" y1="380" x2="450" y2="396" stroke="#94A3B8" stroke-width="1.5" marker-end="url(#arr-sub)"/>
+
+  <!-- Card 2D: Transport Abstraction -->
+  <rect x="320" y="398" width="260" height="74" rx="10" fill="#1F1910" stroke="#F59E0B" stroke-width="1.5"/>
+  <text x="334" y="420" class="ui" font-size="12.5" font-weight="700" fill="#FEF3C7">Transport 传输抽象</text>
+  <text x="334" y="438" class="ui" font-size="10" fill="#FBBF24">统一 NDJSON 帧封装与心跳同步</text>
+  <text x="334" y="455" class="mono" font-size="9.5" fill="#D97706">Wi-Fi WS 已启用  |  USB 串口预留</text>
+
+  <!-- Clean bypass lane inside Col 2 (Card 2A -> Card 2D when title unchanged) -->
+  <path d="M 580 164 L 598 164 L 598 435 L 583 435" fill="none" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-slate)"/>
+  <text x="607" y="300" class="ui" font-size="8.5" fill="#64748B" text-anchor="middle" transform="rotate(-90 607 300)">状态快速通道</text>
+
+  <!-- Arrows Col 2 -> Col 3 -->
+  <line x1="616" y1="250" x2="692" y2="250" stroke="#F59E0B" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text x="656" y="228" class="mono" font-size="9.5" font-weight="700" fill="#FBBF24" text-anchor="middle">UDP :8788</text>
+  <text x="656" y="241" class="mono" font-size="9.5" font-weight="700" fill="#F59E0B" text-anchor="middle">WS :8787</text>
+  <text x="656" y="266" class="ui" font-size="9.5" fill="#94A3B8" text-anchor="middle">局域网发现</text>
+
+  <line x1="616" y1="435" x2="692" y2="435" stroke="#64748B" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr-slate)"/>
+  <text x="656" y="425" class="ui" font-size="9.5" fill="#94A3B8" text-anchor="middle">USB 串口</text>
+  <text x="656" y="451" class="ui" font-size="9.5" fill="#64748B" text-anchor="middle">(预留双模)</text>
+
+  <!-- ==================== Column 3: ESP32-S3 Firmware ==================== -->
+  <rect x="696" y="70" width="240" height="416" rx="12" fill="#17120C" stroke="#F59E0B" stroke-width="1.5"/>
+  <rect x="712" y="84" width="186" height="22" rx="6" fill="#2E1F07"/>
+  <text x="805" y="99" class="ui" font-size="10.5" font-weight="700" fill="#FBBF24" text-anchor="middle">3. ESP32-S3 固件 (v5.5)</text>
+  <text x="714" y="117" class="mono" font-size="9.5" fill="#D97706">ATK-DNESP32S3-BOX</text>
+
+  <!-- Card 3A: Network & SoftAP -->
+  <rect x="712" y="126" width="208" height="72" rx="10" fill="#201810" stroke="#452A10" stroke-width="1.5"/>
+  <text x="726" y="147" class="ui" font-size="12.5" font-weight="700" fill="#FEF3C7">网络与 SoftAP 配网</text>
+  <text x="726" y="165" class="ui" font-size="10" fill="#CBD5E1">Wi-Fi STA + WS 自动发现重连</text>
+  <text x="726" y="182" class="mono" font-size="9.5" fill="#38BDF8">AgentBox-Setup 配网门户</text>
+
+  <!-- Card 3B: ST7789 Display -->
+  <rect x="712" y="212" width="208" height="80" rx="10" fill="#241A0E" stroke="#F59E0B" stroke-width="1.5"/>
+  <text x="726" y="233" class="ui" font-size="12.5" font-weight="700" fill="#FEF3C7">ST7789 240x320 竖屏</text>
+  <text x="726" y="251" class="ui" font-size="10" fill="#FBBF24">风格 D (点阵) / 风格 B (终端)</text>
+  <text x="726" y="267" class="ui" font-size="10" fill="#CBD5E1">双行独立滚动 + 底栏实心徽章</text>
+  <rect x="726" y="274" width="26" height="11" rx="2.5" fill="#F59E0B"/>
+  <text x="739" y="282.5" class="mono" font-size="7.5" font-weight="700" fill="#0B0907" text-anchor="middle">AGY</text>
+  <rect x="756" y="274" width="26" height="11" rx="2.5" fill="#38BDF8"/>
+  <text x="769" y="282.5" class="mono" font-size="7.5" font-weight="700" fill="#0B0907" text-anchor="middle">DSH</text>
+  <rect x="786" y="274" width="26" height="11" rx="2.5" fill="#A78BFA"/>
+  <text x="799" y="282.5" class="mono" font-size="7.5" font-weight="700" fill="#0B0907" text-anchor="middle">CLD</text>
+  <rect x="816" y="274" width="26" height="11" rx="2.5" fill="#4ADE80"/>
+  <text x="829" y="282.5" class="mono" font-size="7.5" font-weight="700" fill="#0B0907" text-anchor="middle">CDX</text>
+
+  <!-- Card 3C: Audio -->
+  <rect x="712" y="306" width="208" height="74" rx="10" fill="#201810" stroke="#452A10" stroke-width="1.5"/>
+  <text x="726" y="328" class="ui" font-size="12.5" font-weight="700" fill="#FEF3C7">NS4168 24kHz I2S 音频</text>
+  <text x="726" y="346" class="ui" font-size="10" fill="#CBD5E1">软限幅波形合成提示音</text>
+  <text x="726" y="363" class="ui" font-size="10" fill="#94A3B8">Done 上行三和弦 / Error 双音</text>
+
+  <!-- Card 3D: IMU & Input -->
+  <rect x="712" y="394" width="208" height="78" rx="10" fill="#201810" stroke="#452A10" stroke-width="1.5"/>
+  <text x="726" y="416" class="ui" font-size="12.5" font-weight="700" fill="#FEF3C7">QMI8658A 陀螺仪与交互</text>
+  <text x="726" y="434" class="ui" font-size="10" fill="#CBD5E1">180° 自动旋转（400ms 防抖）</text>
+  <text x="726" y="451" class="ui" font-size="10" fill="#94A3B8">K0/K1/K2 按键 + CHSC5432 触摸</text>
+
+  <!-- ==================== Footer Legend ==================== -->
+  <line x1="24" y1="500" x2="936" y2="500" stroke="#1E293B" stroke-width="1"/>
+  <line x1="36" y1="517" x2="66" y2="517" stroke="#F59E0B" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <text x="74" y="521" class="ui" font-size="10.5" fill="#94A3B8">实时事件流 (NDJSON)</text>
+
+  <line x1="230" y1="517" x2="260" y2="517" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-slate)"/>
+  <text x="268" y="521" class="ui" font-size="10.5" fill="#94A3B8">可扩展 / 预留链路</text>
+
+  <g transform="translate(650, 511)">
+    <circle cx="6" cy="6" r="4.5" fill="#F59E0B"/>
+    <text x="15" y="10" class="mono" font-size="10" fill="#CBD5E1">AGY</text>
+    <circle cx="64" cy="6" r="4.5" fill="#38BDF8"/>
+    <text x="73" y="10" class="mono" font-size="10" fill="#CBD5E1">DSH</text>
+    <circle cx="122" cy="6" r="4.5" fill="#A78BFA"/>
+    <text x="131" y="10" class="mono" font-size="10" fill="#CBD5E1">CLD</text>
+    <circle cx="180" cy="6" r="4.5" fill="#4ADE80"/>
+    <text x="189" y="10" class="mono" font-size="10" fill="#CBD5E1">CDX</text>
+  </g>
+</svg>

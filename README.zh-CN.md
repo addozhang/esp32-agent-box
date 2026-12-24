@@ -35,36 +35,7 @@
 
 ### 架构图
 
-```mermaid
-flowchart TD
-    AGENT["Coding Agent Harness (Antigravity Hook / DeepSeek Harness dsh)"]
-    HOOK["agent-box-bridge hook (Rust, < 5ms) / dsh-agent-box 插件"]
-    UDS["Unix Domain Socket (/tmp/agent-box-bridge.sock)"]
-
-    subgraph DAEMON["com.agent-box.bridge (macOS launchd 常驻守护进程)"]
-        STATE["多会话状态机 (稳态不抢屏 / 抢占 / 子任务保活)"]
-        TITLE["标题解析 (事件直传 / GetConversation API)"]
-        BITMAP["1-bit 中文点阵渲染 (STHeiti Medium.ttc)"]
-        TRANSPORT["Transport 抽象 (NDJSON 协议)"]
-        STATE --> TITLE --> BITMAP --> TRANSPORT
-        STATE --> TRANSPORT
-    end
-
-    subgraph ESP["ATK-DNESP32S3-BOX (ESP-IDF v5.5.x)"]
-        NET["Wi-Fi STA / SoftAP + WebSocket 客户端"]
-        LCD["ST7789 240x320 竖屏 (风格 D / 风格 B)"]
-        AUDIO["NS4168 24kHz I2S 提示音"]
-        IMU["QMI8658A 180° 自动旋转 + 按键/触摸"]
-        NET --> LCD
-        NET --> AUDIO
-        IMU --> LCD
-    end
-
-    AGENT -->|"stdin JSON"| HOOK
-    HOOK --> UDS --> STATE
-    TRANSPORT -->|"UDP :8788 自动发现 + WebSocket :8787"| NET
-    TRANSPORT -.->|"预留 USB 串口双模"| NET
-```
+![AgentBox 架构图](docs/assets/architecture.zh-CN.svg)
 
 ### 模块说明
 
@@ -200,4 +171,4 @@ agent-box-bridge sim error --workspace demo-app
 - `firmware/`：完全自包含的 ESP-IDF v5.5.x 工程（含 LCD / Touch / Audio / IMU / XL9555 BSP、SoftAP 配网门户与风格 D / B 渲染）。
 - `hooks/hooks.example.json`：全局 Hook 配置模板（`~/.gemini/config/hooks.json`）。
 - `launchd/com.agent-box.bridge.plist.example`：macOS `launchd` 开机自启配置模板。
-- `docs/assets/`：README 演示动图（风格 D 待机 / 工作流与多 Harness 标签 / 风格 B 终端 HUD）。
+- `docs/assets/`：README 演示动图（风格 D 待机 / 工作流与多 Harness 标签 / 风格 B 终端 HUD）与 SVG 架构图。
