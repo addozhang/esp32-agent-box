@@ -61,7 +61,7 @@ A universal Coding Agent desktop status companion built for the **ALIENTEK ATK-D
   - While showing `Done`, a **newly started session** takes focus immediately; an already-running background session takes over after a 5-second grace period.
   - When the active session becomes `Idle` (canceled, 30s done timeout, or tapped away), focus automatically hands off to the highest-priority active session (`Error` > `Done` > most recently active).
 - **Auto-eviction & skipping**: `Idle` sessions with no new events for 3 minutes are automatically removed. Pressing `K1` skips `Idle` sessions whenever any non-idle session exists (cycles all sessions only when everything is idle).
-- **Background subtask keep-alive**: A `Stop` hook with `fullyIdle: false` keeps the session active showing `subtask running...` instead of firing a premature `DONE!` alert until `fullyIdle: true` arrives.
+- **Background subtask & swarm folding**: A `Stop` hook with `fullyIdle: false` keeps the parent session active as `subtask` instead of firing a premature `DONE!` alert. Antigravity subagent / swarm workers (detected via `transcript.jsonl` step 0 `SYSTEM_MESSAGE`, zero DB reads) are folded silently under their parent session as `subtask (N active)` so they never flood the screen or emit spurious `DONE!` chimes. Once the last active worker stops, a 15s grace window automatically settles the parent to `DONE!` (with a 180s stale-worker prune and a 300s silent fallback for pure background shell tasks).
 
 ## Hardware Controls
 

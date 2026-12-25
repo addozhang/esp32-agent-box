@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use chrono::{Local, Utc};
 
@@ -7,9 +8,18 @@ use crate::title_render::render_title_mono1;
 
 const MAX_SESSIONS: usize = 8;
 const STALE_ACTIVE_SECS: u64 = 600;
+const WAITING_SUBTASK_STALE_SECS: u64 = 300;
+const SUBAGENT_DRAIN_GRACE_SECS: u64 = 15;
+const SUBAGENT_STALE_SECS: u64 = 180;
 const IDLE_EVICT_SECS: u64 = 180;
 const DONE_YIELD_GRACE_SECS: u64 = 5;
 const TITLE_REFRESH_SECS: u64 = 15;
+
+#[derive(Debug, Clone)]
+struct SubagentRecord {
+    workspace: String,
+    last_seen: Instant,
+}
 
 #[derive(Debug, Clone)]
 pub struct SessionEntry {
@@ -24,6 +34,9 @@ pub struct SessionEntry {
     pub title_bmp: Option<(u16, u16, String)>,
     pub model: String,
     pub status: AgentStatus,
+    pub waiting_subtask: bool,
+    pub had_subagents: bool,
+    pub subtask_drain_since: Option<Instant>,
     pub tool: String,
     pub arg: String,
     pub summary: String,
@@ -54,6 +67,9 @@ impl SessionEntry {
             title_bmp: None,
             model,
             status: AgentStatus::Idle,
+            waiting_subtask: false,
+            had_subagents: false,
+            subtask_drain_since: None,
             tool: String::new(),
             arg: String::new(),
             summary: "STANDBY".to_string(),
@@ -102,6 +118,7 @@ pub fn now_ts_and_tz() -> (i64, i32) {
 
 pub struct StateManager {
     sessions: Vec<SessionEntry>,
+    active_subagents: HashMap<String, SubagentRecord>,
     active_idx: usize,
     done_hold: Duration,
 }
@@ -110,9 +127,81 @@ impl StateManager {
     pub fn new(done_hold_secs: u64) -> Self {
         Self {
             sessions: Vec::new(),
+            active_subagents: HashMap::new(),
             active_idx: 0,
             done_hold: Duration::from_secs(done_hold_secs),
         }
+    }
+
+    fn clear_subtask_flags(s: &mut SessionEntry, reset_had_subagents: bool) {
+        s.waiting_subtask = false;
+        s.subtask_drain_since = None;
+        if reset_had_subagents {
+            s.had_subagents = false;
+        }
+    }
+
+    fn subagent_matches_parent(&self, sub_ws: &str, parent_idx: usize) -> bool {
+        let Some(parent) = self.sessions.get(parent_idx) else {
+            return false;
+        };
+        if parent.harness != "agy" {
+            return false;
+        }
+        if !parent.workspace.is_empty() && sub_ws == parent.workspace {
+            return true;
+        }
+        // Worktree fallback (swarm share/branch): only when no agy session has exact workspace match.
+        let has_exact_match = self
+            .sessions
+            .iter()
+            .any(|s| s.harness == "agy" && !s.workspace.is_empty() && s.workspace == sub_ws);
+        if has_exact_match {
+            return false;
+        }
+        if !parent.workspace.is_empty()
+            && sub_ws.starts_with(&parent.workspace)
+            && matches!(parent.status, AgentStatus::Thinking | AgentStatus::Tool)
+        {
+            return true;
+        }
+        if parent.waiting_subtask {
+            let waiting_count = self
+                .sessions
+                .iter()
+                .filter(|s| s.harness == "agy" && s.waiting_subtask)
+                .count();
+            if waiting_count == 1 {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn active_subagents_for_parent(&self, parent_idx: usize) -> usize {
+        self.active_subagents
+            .values()
+            .filter(|rec| self.subagent_matches_parent(&rec.workspace, parent_idx))
+            .count()
+    }
+
+    fn sync_waiting_subtask_session(s: &mut SessionEntry, count: usize, now: Instant) -> bool {
+        let prev_arg = s.arg.clone();
+        if count > 0 {
+            s.had_subagents = true;
+            s.subtask_drain_since = None;
+            s.last_updated_at = now;
+            s.arg = format!("({} active)", count);
+            s.summary = format!("SUBTASK {} ACTIVE", count);
+        } else if s.had_subagents {
+            s.subtask_drain_since.get_or_insert(now);
+            s.arg = "finishing...".to_string();
+            s.summary = "SUBTASK FINISHING".to_string();
+        } else {
+            s.arg = "running...".to_string();
+            s.summary = "SUBTASK RUNNING".to_string();
+        }
+        s.arg != prev_arg
     }
 
     fn ensure_session(
@@ -316,6 +405,7 @@ impl StateManager {
                 );
                 let s = &mut self.sessions[idx];
                 s.status = AgentStatus::Idle;
+                Self::clear_subtask_flags(s, true);
                 s.summary = "SESSION READY".to_string();
                 s.state_changed_at = now;
                 if self.should_take_focus(idx, false, false, false, now) {
@@ -350,11 +440,12 @@ impl StateManager {
                 );
                 let newly_started = !was_running || invocation_num == 0;
                 let s = &mut self.sessions[idx];
-                if invocation_num == 0
-                    || matches!(s.status, AgentStatus::Idle | AgentStatus::Done | AgentStatus::Error)
-                {
+                let fresh_turn = invocation_num == 0
+                    || matches!(s.status, AgentStatus::Idle | AgentStatus::Done | AgentStatus::Error);
+                if fresh_turn {
                     s.turn_started_at = now;
                 }
+                Self::clear_subtask_flags(s, fresh_turn);
                 s.status = AgentStatus::Thinking;
                 s.tool = "thinking".to_string();
                 s.arg = format!("turn #{}", invocation_num);
@@ -393,9 +484,12 @@ impl StateManager {
                 );
                 let newly_started = !was_running;
                 let s = &mut self.sessions[idx];
-                if matches!(s.status, AgentStatus::Idle | AgentStatus::Done | AgentStatus::Error) {
+                let fresh_turn =
+                    matches!(s.status, AgentStatus::Idle | AgentStatus::Done | AgentStatus::Error);
+                if fresh_turn {
                     s.turn_started_at = now;
                 }
+                Self::clear_subtask_flags(s, fresh_turn);
                 s.status = AgentStatus::Tool;
                 s.tool = tool.clone();
                 s.arg = arg.clone();
@@ -466,6 +560,7 @@ impl StateManager {
                 );
                 let s = &mut self.sessions[idx];
                 s.status = AgentStatus::Done;
+                Self::clear_subtask_flags(s, true);
                 s.summary = summary.clone();
                 s.state_changed_at = now;
                 self.active_idx = idx;
@@ -501,6 +596,7 @@ impl StateManager {
                 );
                 let s = &mut self.sessions[idx];
                 s.status = AgentStatus::Error;
+                Self::clear_subtask_flags(s, true);
                 s.summary = summary.clone();
                 s.state_changed_at = now;
                 self.active_idx = idx;
@@ -535,6 +631,7 @@ impl StateManager {
                 );
                 let s = &mut self.sessions[idx];
                 s.status = AgentStatus::Idle;
+                Self::clear_subtask_flags(s, true);
                 s.tool.clear();
                 s.arg.clear();
                 s.summary = "CANCELED".to_string();
@@ -571,6 +668,7 @@ impl StateManager {
                     &model,
                     now,
                 );
+                let sub_count = self.active_subagents_for_parent(idx);
                 let was_running = matches!(
                     self.sessions[idx].status,
                     AgentStatus::Thinking | AgentStatus::Tool
@@ -580,15 +678,83 @@ impl StateManager {
                     s.turn_started_at = now;
                 }
                 s.status = AgentStatus::Tool;
+                s.waiting_subtask = true;
                 s.tool = "subtask".to_string();
-                s.arg = "running...".to_string();
-                s.summary = "SUBTASK RUNNING".to_string();
+                Self::sync_waiting_subtask_session(s, sub_count, now);
                 s.state_changed_at = now;
                 if self.should_take_focus(idx, false, true, !was_running, now) {
                     self.active_idx = idx;
                 }
                 touched_id = session_id;
                 touched_idx = idx;
+            }
+            NormalizedEvent::SubagentActivity {
+                harness: _,
+                subagent_id,
+                workspace,
+            } => {
+                self.active_subagents.insert(
+                    subagent_id,
+                    SubagentRecord {
+                        workspace: workspace.clone(),
+                        last_seen: now,
+                    },
+                );
+                let mut active_arg_changed = false;
+                for i in 0..self.sessions.len() {
+                    if !self.subagent_matches_parent(&workspace, i) {
+                        continue;
+                    }
+                    let count = self.active_subagents_for_parent(i);
+                    let s = &mut self.sessions[i];
+                    if matches!(s.status, AgentStatus::Thinking | AgentStatus::Tool) {
+                        s.had_subagents = true;
+                        s.last_updated_at = now;
+                    }
+                    if s.waiting_subtask {
+                        let changed = Self::sync_waiting_subtask_session(s, count, now);
+                        if changed && i == self.active_idx {
+                            active_arg_changed = true;
+                        }
+                    }
+                }
+                if active_arg_changed {
+                    if let Some(msg) = self.build_state_update(now, ts, tz_offset_s) {
+                        out.push(msg);
+                    }
+                }
+                return (out, None);
+            }
+            NormalizedEvent::SubagentStop {
+                harness: _,
+                subagent_id,
+                workspace,
+            } => {
+                let removed = self.active_subagents.remove(&subagent_id);
+                let match_ws = removed
+                    .as_ref()
+                    .map(|r| r.workspace.as_str())
+                    .unwrap_or(workspace.as_str());
+                let mut active_arg_changed = false;
+                for i in 0..self.sessions.len() {
+                    if !self.subagent_matches_parent(match_ws, i) {
+                        continue;
+                    }
+                    if self.sessions[i].waiting_subtask {
+                        let count = self.active_subagents_for_parent(i);
+                        let changed =
+                            Self::sync_waiting_subtask_session(&mut self.sessions[i], count, now);
+                        if changed && i == self.active_idx {
+                            active_arg_changed = true;
+                        }
+                    }
+                }
+                if active_arg_changed {
+                    if let Some(msg) = self.build_state_update(now, ts, tz_offset_s) {
+                        out.push(msg);
+                    }
+                }
+                return (out, None);
             }
             NormalizedEvent::TitleUpdate {
                 harness: _,
@@ -664,22 +830,92 @@ impl StateManager {
 
     pub fn tick_at(&mut self, now: Instant) -> Vec<ServerMessage> {
         let mut changed = false;
+        let mut alerts: Vec<ServerMessage> = Vec::new();
+        let (ts, tz_offset_s) = now_ts_and_tz();
         let prev_active_id: Option<String> = self.sessions.get(self.active_idx).map(|s| s.id.clone());
+
+        // Prune killed/lost subagents that never emitted Stop.
+        let sub_stale = Duration::from_secs(SUBAGENT_STALE_SECS);
+        let sub_before = self.active_subagents.len();
+        self.active_subagents
+            .retain(|_, rec| now.saturating_duration_since(rec.last_seen) < sub_stale);
+        if self.active_subagents.len() != sub_before {
+            for i in 0..self.sessions.len() {
+                if self.sessions[i].waiting_subtask {
+                    let count = self.active_subagents_for_parent(i);
+                    if Self::sync_waiting_subtask_session(&mut self.sessions[i], count, now)
+                        && i == self.active_idx
+                    {
+                        changed = true;
+                    }
+                }
+            }
+        }
+
         let stale_limit = Duration::from_secs(STALE_ACTIVE_SECS);
-        for s in &mut self.sessions {
+        let waiting_stale_limit = Duration::from_secs(WAITING_SUBTASK_STALE_SECS);
+        let drain_grace = Duration::from_secs(SUBAGENT_DRAIN_GRACE_SECS);
+
+        for i in 0..self.sessions.len() {
+            if self.sessions[i].waiting_subtask {
+                let count = self.active_subagents_for_parent(i);
+                let drain_ready = count == 0
+                    && self.sessions[i]
+                        .subtask_drain_since
+                        .map_or(false, |d| now.saturating_duration_since(d) >= drain_grace);
+                if drain_ready {
+                    let sid = {
+                        let s = &mut self.sessions[i];
+                        s.status = AgentStatus::Done;
+                        Self::clear_subtask_flags(s, true);
+                        s.summary = "SUBTASKS DONE".to_string();
+                        s.state_changed_at = now;
+                        s.id.clone()
+                    };
+                    self.active_idx = i;
+                    alerts.push(ServerMessage::EventAlert {
+                        ts,
+                        session_id: sid,
+                        kind: AlertKind::Done,
+                        sound: "chime_done".to_string(),
+                        summary: "SUBTASKS DONE".to_string(),
+                    });
+                    changed = true;
+                    continue;
+                }
+                if count == 0
+                    && now.saturating_duration_since(self.sessions[i].last_updated_at)
+                        >= waiting_stale_limit
+                {
+                    let s = &mut self.sessions[i];
+                    s.status = AgentStatus::Idle;
+                    Self::clear_subtask_flags(s, true);
+                    s.tool.clear();
+                    s.arg.clear();
+                    s.summary = "IDLE TIMEOUT".to_string();
+                    s.state_changed_at = now;
+                    changed = true;
+                    continue;
+                }
+            }
+
+            let s = &mut self.sessions[i];
             if matches!(s.status, AgentStatus::Done | AgentStatus::Error)
                 && now.saturating_duration_since(s.state_changed_at) >= self.done_hold
             {
                 s.status = AgentStatus::Idle;
+                Self::clear_subtask_flags(s, true);
                 s.tool.clear();
                 s.arg.clear();
                 s.summary = "STANDBY".to_string();
                 s.state_changed_at = now;
                 changed = true;
-            } else if matches!(s.status, AgentStatus::Thinking | AgentStatus::Tool)
+            } else if !s.waiting_subtask
+                && matches!(s.status, AgentStatus::Thinking | AgentStatus::Tool)
                 && now.saturating_duration_since(s.last_updated_at) >= stale_limit
             {
                 s.status = AgentStatus::Idle;
+                Self::clear_subtask_flags(s, true);
                 s.tool.clear();
                 s.arg.clear();
                 s.summary = "IDLE TIMEOUT".to_string();
@@ -722,7 +958,6 @@ impl StateManager {
         if !changed {
             return Vec::new();
         }
-        let (ts, tz_offset_s) = now_ts_and_tz();
         let mut out = Vec::new();
         if let Some(msg) = self.build_state_update(now, ts, tz_offset_s) {
             out.push(msg);
@@ -736,6 +971,7 @@ impl StateManager {
             }
         }
         out.push(self.build_sessions_sync(ts));
+        out.extend(alerts);
         out
     }
 
@@ -775,6 +1011,7 @@ impl StateManager {
                 if let Some(s) = self.sessions.get_mut(self.active_idx) {
                     if matches!(s.status, AgentStatus::Done | AgentStatus::Error) {
                         s.status = AgentStatus::Idle;
+                        Self::clear_subtask_flags(s, true);
                         s.tool.clear();
                         s.arg.clear();
                         s.summary = "STANDBY".to_string();
@@ -1535,5 +1772,309 @@ mod tests {
         let report = mgr.status_report();
         assert_eq!(report["sessions"][0]["harness"], "agy");
         assert_eq!(report["sessions"][1]["harness"], "dsh");
+    }
+
+    #[test]
+    fn test_swarm_subagents_folded_and_auto_done_on_drain() {
+        let mut mgr = StateManager::new(30);
+        let t0 = Instant::now();
+
+        // Main coordinator starts Thinking
+        mgr.apply_event_at(
+            NormalizedEvent::Thinking {
+                harness: "agy".into(),
+                session_id: "agy:coord".into(),
+                full_id: "agy:coord".into(),
+                workspace: "cmdtab".into(),
+                title_hint: "Swarm Review".into(),
+                explicit_title: true,
+                model: "auto".into(),
+                invocation_num: 0,
+            },
+            t0,
+        );
+
+        // Two workers start BEFORE coordinator receives Stop(fullyIdle: false)
+        let (w1, _) = mgr.apply_event_at(
+            NormalizedEvent::SubagentActivity {
+                harness: "agy".into(),
+                subagent_id: "agy:w1".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(1),
+        );
+        let (w2, _) = mgr.apply_event_at(
+            NormalizedEvent::SubagentActivity {
+                harness: "agy".into(),
+                subagent_id: "agy:w2".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(1),
+        );
+        assert!(w1.is_empty());
+        assert!(w2.is_empty());
+        assert_eq!(mgr.sessions.len(), 1);
+
+        // Parent enters WaitingSubtask -> immediately reflects (2 active)
+        let (wait_msgs, _) = mgr.apply_event_at(
+            NormalizedEvent::WaitingSubtask {
+                harness: "agy".into(),
+                session_id: "agy:coord".into(),
+                full_id: "agy:coord".into(),
+                workspace: "cmdtab".into(),
+                title_hint: "Swarm Review".into(),
+                explicit_title: true,
+                model: "auto".into(),
+            },
+            t0 + Duration::from_secs(2),
+        );
+        assert!(matches!(
+            &wait_msgs[0],
+            ServerMessage::StateUpdate { status: AgentStatus::Tool, tool, arg, .. }
+                if tool == "subtask" && arg == "(2 active)"
+        ));
+
+        // Repeated worker activity with same count produces zero redundant StateUpdates
+        let (dup, _) = mgr.apply_event_at(
+            NormalizedEvent::SubagentActivity {
+                harness: "agy".into(),
+                subagent_id: "agy:w1".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(5),
+        );
+        assert!(dup.is_empty());
+
+        // Worker 1 stops -> drops to (1 active), NO EventAlert
+        let (s1, _) = mgr.apply_event_at(
+            NormalizedEvent::SubagentStop {
+                harness: "agy".into(),
+                subagent_id: "agy:w1".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(10),
+        );
+        assert!(!s1.iter().any(|m| matches!(m, ServerMessage::EventAlert { .. })));
+        assert!(matches!(
+            &s1[0],
+            ServerMessage::StateUpdate { arg, .. } if arg == "(1 active)"
+        ));
+
+        // Worker 2 stops -> finishing..., NO EventAlert yet
+        let (s2, _) = mgr.apply_event_at(
+            NormalizedEvent::SubagentStop {
+                harness: "agy".into(),
+                subagent_id: "agy:w2".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(20),
+        );
+        assert!(!s2.iter().any(|m| matches!(m, ServerMessage::EventAlert { .. })));
+        assert!(matches!(
+            &s2[0],
+            ServerMessage::StateUpdate { arg, .. } if arg == "finishing..."
+        ));
+
+        // Before 15s grace expires, monitor worker wakes briefly -> cancels drain timer
+        let (mon_on, _) = mgr.apply_event_at(
+            NormalizedEvent::SubagentActivity {
+                harness: "agy".into(),
+                subagent_id: "agy:monitor".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(30),
+        );
+        assert!(matches!(
+            &mon_on[0],
+            ServerMessage::StateUpdate { arg, .. } if arg == "(1 active)"
+        ));
+        assert!(mgr.tick_at(t0 + Duration::from_secs(40)).is_empty());
+
+        // Monitor stops -> re-arms 15s drain timer
+        mgr.apply_event_at(
+            NormalizedEvent::SubagentStop {
+                harness: "agy".into(),
+                subagent_id: "agy:monitor".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(42),
+        );
+        assert!(mgr.tick_at(t0 + Duration::from_secs(56)).is_empty());
+
+        // After 15s grace -> auto-settles to Done with 1 EventAlert::Done
+        let done_msgs = mgr.tick_at(t0 + Duration::from_secs(58));
+        assert_eq!(mgr.sessions.len(), 1);
+        assert!(matches!(
+            &done_msgs[0],
+            ServerMessage::StateUpdate { status: AgentStatus::Done, summary, .. }
+                if summary == "SUBTASKS DONE"
+        ));
+        assert!(done_msgs.iter().any(|m| matches!(
+            m,
+            ServerMessage::EventAlert { kind: AlertKind::Done, summary, .. }
+                if summary == "SUBTASKS DONE"
+        )));
+    }
+
+    #[test]
+    fn test_subagent_worktree_fallback_matching() {
+        let mut mgr = StateManager::new(30);
+        let t0 = Instant::now();
+
+        mgr.apply_event_at(
+            NormalizedEvent::WaitingSubtask {
+                harness: "agy".into(),
+                session_id: "agy:coord".into(),
+                full_id: "agy:coord".into(),
+                workspace: "cmdtab".into(),
+                title_hint: "Swarm".into(),
+                explicit_title: true,
+                model: "auto".into(),
+            },
+            t0,
+        );
+
+        let (msgs, _) = mgr.apply_event_at(
+            NormalizedEvent::SubagentActivity {
+                harness: "agy".into(),
+                subagent_id: "agy:wt1".into(),
+                workspace: "cmdtab-wt-1".into(),
+            },
+            t0 + Duration::from_secs(1),
+        );
+        assert_eq!(mgr.sessions.len(), 1);
+        assert!(matches!(
+            &msgs[0],
+            ServerMessage::StateUpdate { arg, .. } if arg == "(1 active)"
+        ));
+    }
+
+    #[test]
+    fn test_stale_killed_subagent_pruned_and_auto_done() {
+        let mut mgr = StateManager::new(30);
+        let t0 = Instant::now();
+
+        mgr.apply_event_at(
+            NormalizedEvent::WaitingSubtask {
+                harness: "agy".into(),
+                session_id: "agy:coord".into(),
+                full_id: "agy:coord".into(),
+                workspace: "cmdtab".into(),
+                title_hint: "Swarm".into(),
+                explicit_title: true,
+                model: "auto".into(),
+            },
+            t0,
+        );
+        mgr.apply_event_at(
+            NormalizedEvent::SubagentActivity {
+                harness: "agy".into(),
+                subagent_id: "agy:killed".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(1),
+        );
+
+        // Still tracked before 180s stale limit
+        assert!(mgr.tick_at(t0 + Duration::from_secs(170)).is_empty());
+        assert_eq!(mgr.active_subagents.len(), 1);
+
+        // Pruned after 180s -> switches to finishing...
+        let pruned_msgs = mgr.tick_at(t0 + Duration::from_secs(182));
+        assert_eq!(mgr.active_subagents.len(), 0);
+        assert!(matches!(
+            &pruned_msgs[0],
+            ServerMessage::StateUpdate { arg, .. } if arg == "finishing..."
+        ));
+
+        // 15s later -> auto-settles to Done
+        let done_msgs = mgr.tick_at(t0 + Duration::from_secs(198));
+        assert!(done_msgs.iter().any(|m| matches!(
+            m,
+            ServerMessage::EventAlert { kind: AlertKind::Done, .. }
+        )));
+    }
+
+    #[test]
+    fn test_waiting_subtask_without_subagents_stays_active_then_silent_idle() {
+        let mut mgr = StateManager::new(30);
+        let t0 = Instant::now();
+
+        mgr.apply_event_at(
+            NormalizedEvent::WaitingSubtask {
+                harness: "agy".into(),
+                session_id: "agy:bg".into(),
+                full_id: "agy:bg".into(),
+                workspace: "build-repo".into(),
+                title_hint: "Long Compile".into(),
+                explicit_title: true,
+                model: "auto".into(),
+            },
+            t0,
+        );
+
+        // Still running after 120s (e.g., background shell compile)
+        assert!(mgr.tick_at(t0 + Duration::from_secs(120)).is_empty());
+        assert_eq!(mgr.running_count(), 1);
+
+        // After 300s without activity -> silently returns to Idle (NO Done alert)
+        let idle_msgs = mgr.tick_at(t0 + Duration::from_secs(WAITING_SUBTASK_STALE_SECS + 1));
+        assert_eq!(mgr.running_count(), 0);
+        assert!(matches!(
+            &idle_msgs[0],
+            ServerMessage::StateUpdate { status: AgentStatus::Idle, .. }
+        ));
+        assert!(!idle_msgs.iter().any(|m| matches!(m, ServerMessage::EventAlert { .. })));
+    }
+
+    #[test]
+    fn test_canceled_parent_not_resurrected_by_subagent_stop() {
+        let mut mgr = StateManager::new(30);
+        let t0 = Instant::now();
+
+        mgr.apply_event_at(
+            NormalizedEvent::WaitingSubtask {
+                harness: "agy".into(),
+                session_id: "agy:coord".into(),
+                full_id: "agy:coord".into(),
+                workspace: "cmdtab".into(),
+                title_hint: "Swarm".into(),
+                explicit_title: true,
+                model: "auto".into(),
+            },
+            t0,
+        );
+        mgr.apply_event_at(
+            NormalizedEvent::SubagentActivity {
+                harness: "agy".into(),
+                subagent_id: "agy:w1".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(1),
+        );
+        mgr.apply_event_at(
+            NormalizedEvent::Canceled {
+                harness: "agy".into(),
+                session_id: "agy:coord".into(),
+                full_id: "agy:coord".into(),
+                workspace: "cmdtab".into(),
+                title_hint: "Swarm".into(),
+                explicit_title: true,
+                model: "auto".into(),
+            },
+            t0 + Duration::from_secs(2),
+        );
+
+        let (late_stop, _) = mgr.apply_event_at(
+            NormalizedEvent::SubagentStop {
+                harness: "agy".into(),
+                subagent_id: "agy:w1".into(),
+                workspace: "cmdtab".into(),
+            },
+            t0 + Duration::from_secs(5),
+        );
+        assert!(late_stop.is_empty());
+        assert!(mgr.tick_at(t0 + Duration::from_secs(25)).is_empty());
+        assert_eq!(mgr.sessions[0].status, AgentStatus::Idle);
     }
 }

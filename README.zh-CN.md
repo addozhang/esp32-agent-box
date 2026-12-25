@@ -61,7 +61,7 @@
   - 当前展示 `Done` 时，**新启动的会话**立即自动切过去；后台已在运行的会话在 5 秒保护期后自动让位；
   - 会话进入 `Idle`（取消、30 秒完成超时或点屏消掉）时，自动接力切到后台优先级最高的活跃会话（`Error` > `Done` > 最近活跃）。
 - **自动清理与跳转**：`Idle` 会话连续 3 分钟无新事件自动从列表移除；`K1` 切换时自动跳过 `Idle` 会话（全部空闲时才正常轮询）。
-- **后台子任务保活**：`Stop` hook 携带 `fullyIdle: false` 时保持在活跃态并显示 `subtask running...`，不提前报 `DONE!`，直到真正 `fullyIdle: true`。
+- **后台子任务与 Swarm 折叠**：`Stop` hook 携带 `fullyIdle: false` 时将父会话保持在活跃态（工具行显示 `subtask`），不提前报 `DONE!`。Antigravity 的 subagent / swarm worker（通过官方 `transcript.jsonl` 首行 `SYSTEM_MESSAGE` 识别，零 DB 读取）会被静默折叠到父会话名下显示 `subtask (N active)`，不再占满会话槽或误报完成音；最后一个 worker 结束后若 15 秒内主会话未再唤醒，自动将父会话结算为 `DONE!`（失联 worker 180s 自动清理，纯后台命令 300s 静默回待机）。
 
 ## 硬件操作
 

@@ -1,4 +1,8 @@
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -128,6 +132,16 @@ pub enum NormalizedEvent {
         session_id: String,
         full_id: String,
         title: String,
+    },
+    SubagentActivity {
+        harness: String,
+        subagent_id: String,
+        workspace: String,
+    },
+    SubagentStop {
+        harness: String,
+        subagent_id: String,
+        workspace: String,
     },
     Ignore,
 }
@@ -287,10 +301,83 @@ fn extract_tool_arg(tool_name: &str, args: &Value) -> String {
     String::new()
 }
 
+/// Reads only the first line of an Antigravity `transcript.jsonl` to distinguish user chats
+/// (`"type":"USER_INPUT"`) from subagent/swarm workers (`"type":"SYSTEM_MESSAGE"`).
+/// Returns `None` when the path is empty, missing, unreadable, or lacks a `type` field.
+pub(crate) fn detect_subagent_from_transcript(path: &str) -> Option<bool> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let file = File::open(trimmed).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut first_line = String::new();
+    let bytes = reader.read_line(&mut first_line).ok()?;
+    if bytes == 0 {
+        return None;
+    }
+    let v: Value = serde_json::from_str(first_line.trim()).ok()?;
+    match v.get("type").and_then(|x| x.as_str()) {
+        Some("SYSTEM_MESSAGE") => Some(true),
+        Some("USER_INPUT") => Some(false),
+        _ => None,
+    }
+}
+
+fn classify_subagent_cached(conv_id: &str, transcript_path: &str) -> Option<bool> {
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if !conv_id.is_empty() {
+        if let Ok(guard) = cache.lock() {
+            if let Some(&val) = guard.get(conv_id) {
+                return Some(val);
+            }
+        }
+    }
+    let detected = detect_subagent_from_transcript(transcript_path)?;
+    if !conv_id.is_empty() {
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() > 512 {
+                guard.clear();
+            }
+            guard.insert(conv_id.to_string(), detected);
+        }
+    }
+    Some(detected)
+}
+
 pub fn normalize(env: &HookEnvelope) -> NormalizedEvent {
     let harness = "agy".to_string();
     let (session_id, full_id) = namespaced_ids(&harness, &env.conversation_id);
     let workspace = extract_workspace(env);
+
+    // Check transcript step 0 (cached once decided) to fold subagent / swarm workers under parent.
+    let subagent_class = classify_subagent_cached(&env.conversation_id, &env.transcript_path);
+    if subagent_class == Some(true) {
+        return match env.hook_event_name.as_str() {
+            "PreInvocation" | "PreToolUse" => NormalizedEvent::SubagentActivity {
+                harness,
+                subagent_id: full_id,
+                workspace,
+            },
+            "Stop" => NormalizedEvent::SubagentStop {
+                harness,
+                subagent_id: full_id,
+                workspace,
+            },
+            _ => NormalizedEvent::Ignore,
+        };
+    }
+
+    // Avoid registering an unclassified conversation on SessionStart if step 0 isn't flushed yet.
+    if env.hook_event_name == "SessionStart"
+        && subagent_class.is_none()
+        && env.last_user_input.trim().is_empty()
+        && !env.transcript_path.trim().is_empty()
+    {
+        return NormalizedEvent::Ignore;
+    }
+
     let (title_hint, explicit_title) = extract_title_hint(env);
     let model = if env.model_name.trim().is_empty() {
         "auto".to_string()
@@ -570,5 +657,94 @@ mod tests {
             }
             other => panic!("unexpected event: {:?}", other),
         }
+    }
+
+    #[test]
+    fn test_subagent_detection_from_transcript() {
+        let dir = std::env::temp_dir();
+        let worker_tr = dir.join("agy_test_worker_transcript.jsonl");
+        let main_tr = dir.join("agy_test_main_transcript.jsonl");
+        let missing_tr = dir.join("agy_test_does_not_exist_transcript.jsonl");
+
+        std::fs::write(
+            &worker_tr,
+            "{\"step_index\":0,\"source\":\"SYSTEM\",\"type\":\"SYSTEM_MESSAGE\",\"content\":\"brief\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &main_tr,
+            "{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"content\":\"hi\"}\n",
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(&missing_tr);
+
+        assert_eq!(detect_subagent_from_transcript(worker_tr.to_str().unwrap()), Some(true));
+        assert_eq!(detect_subagent_from_transcript(main_tr.to_str().unwrap()), Some(false));
+        assert_eq!(detect_subagent_from_transcript(missing_tr.to_str().unwrap()), None);
+        assert_eq!(detect_subagent_from_transcript(""), None);
+
+        // Worker PreToolUse -> SubagentActivity; worker Stop -> SubagentStop; SessionStart -> Ignore
+        let w_tool = serde_json::json!({
+            "conversationId": "worker-detect-1",
+            "hookEventName": "PreToolUse",
+            "cwd": "/workspace/cmdtab",
+            "transcriptPath": worker_tr.to_str().unwrap(),
+            "toolCall": { "name": "read_file", "args": { "Path": "/workspace/cmdtab/a.swift" } }
+        })
+        .to_string();
+        assert!(matches!(
+            parse_hook_json(&w_tool).unwrap(),
+            NormalizedEvent::SubagentActivity { workspace, subagent_id, .. }
+                if workspace == "cmdtab" && subagent_id == "agy:worker-detect-1"
+        ));
+
+        let w_stop = serde_json::json!({
+            "conversationId": "worker-detect-1",
+            "hookEventName": "Stop",
+            "cwd": "/workspace/cmdtab",
+            "transcriptPath": worker_tr.to_str().unwrap(),
+            "terminationReason": "NO_TOOL_CALL"
+        })
+        .to_string();
+        assert!(matches!(
+            parse_hook_json(&w_stop).unwrap(),
+            NormalizedEvent::SubagentStop { workspace, subagent_id, .. }
+                if workspace == "cmdtab" && subagent_id == "agy:worker-detect-1"
+        ));
+
+        let w_start = serde_json::json!({
+            "conversationId": "worker-detect-1",
+            "hookEventName": "SessionStart",
+            "cwd": "/workspace/cmdtab",
+            "transcriptPath": worker_tr.to_str().unwrap()
+        })
+        .to_string();
+        assert!(matches!(parse_hook_json(&w_start).unwrap(), NormalizedEvent::Ignore));
+
+        // Unready SessionStart with empty lastUserInput & missing transcript -> Ignore
+        let unready = serde_json::json!({
+            "conversationId": "unready-detect-1",
+            "hookEventName": "SessionStart",
+            "cwd": "/workspace/cmdtab",
+            "transcriptPath": missing_tr.to_str().unwrap()
+        })
+        .to_string();
+        assert!(matches!(parse_hook_json(&unready).unwrap(), NormalizedEvent::Ignore));
+
+        // Main USER_INPUT conversation -> normal Thinking
+        let main_ev = serde_json::json!({
+            "conversationId": "main-detect-1",
+            "hookEventName": "PreInvocation",
+            "cwd": "/workspace/cmdtab",
+            "transcriptPath": main_tr.to_str().unwrap()
+        })
+        .to_string();
+        assert!(matches!(
+            parse_hook_json(&main_ev).unwrap(),
+            NormalizedEvent::Thinking { workspace, .. } if workspace == "cmdtab"
+        ));
+
+        let _ = std::fs::remove_file(&worker_tr);
+        let _ = std::fs::remove_file(&main_tr);
     }
 }
