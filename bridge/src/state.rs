@@ -141,6 +141,26 @@ impl StateManager {
         }
     }
 
+    fn evict_session_by_full_id(&mut self, full_id: &str) -> bool {
+        let Some(pos) = self
+            .sessions
+            .iter()
+            .position(|s| s.full_id == full_id || s.id == full_id)
+        else {
+            return false;
+        };
+        self.sessions.remove(pos);
+        if pos < self.active_idx {
+            self.active_idx = self.active_idx.saturating_sub(1);
+        } else if pos == self.active_idx {
+            self.active_idx = self.best_non_idle_idx().unwrap_or(0);
+        }
+        if self.active_idx >= self.sessions.len() {
+            self.active_idx = 0;
+        }
+        true
+    }
+
     fn subagent_matches_parent(&self, sub_ws: &str, parent_idx: usize) -> bool {
         let Some(parent) = self.sessions.get(parent_idx) else {
             return false;
@@ -693,6 +713,7 @@ impl StateManager {
                 subagent_id,
                 workspace,
             } => {
+                let evicted = self.evict_session_by_full_id(&subagent_id);
                 self.active_subagents.insert(
                     subagent_id,
                     SubagentRecord {
@@ -718,9 +739,14 @@ impl StateManager {
                         }
                     }
                 }
-                if active_arg_changed {
+                if evicted || active_arg_changed {
                     if let Some(msg) = self.build_state_update(now, ts, tz_offset_s) {
                         out.push(msg);
+                    } else if evicted {
+                        out.push(Self::build_standby_state_update(ts, tz_offset_s));
+                    }
+                    if evicted {
+                        out.push(self.build_sessions_sync(ts));
                     }
                 }
                 return (out, None);
@@ -730,6 +756,7 @@ impl StateManager {
                 subagent_id,
                 workspace,
             } => {
+                let evicted = self.evict_session_by_full_id(&subagent_id);
                 let removed = self.active_subagents.remove(&subagent_id);
                 let match_ws = removed
                     .as_ref()
@@ -749,9 +776,14 @@ impl StateManager {
                         }
                     }
                 }
-                if active_arg_changed {
+                if evicted || active_arg_changed {
                     if let Some(msg) = self.build_state_update(now, ts, tz_offset_s) {
                         out.push(msg);
+                    } else if evicted {
+                        out.push(Self::build_standby_state_update(ts, tz_offset_s));
+                    }
+                    if evicted {
+                        out.push(self.build_sessions_sync(ts));
                     }
                 }
                 return (out, None);
@@ -2076,5 +2108,54 @@ mod tests {
         assert!(late_stop.is_empty());
         assert!(mgr.tick_at(t0 + Duration::from_secs(25)).is_empty());
         assert_eq!(mgr.sessions[0].status, AgentStatus::Idle);
+    }
+
+    #[test]
+    fn test_subagent_activity_evicts_premature_session() {
+        let mut mgr = StateManager::new(30);
+        let t0 = Instant::now();
+
+        mgr.apply_event_at(
+            NormalizedEvent::Thinking {
+                harness: "agy".into(),
+                session_id: "agy:coord".into(),
+                full_id: "agy:coord".into(),
+                workspace: "esp32-board".into(),
+                title_hint: "Coordinator".into(),
+                explicit_title: true,
+                model: "auto".into(),
+                invocation_num: 0,
+            },
+            t0,
+        );
+        // Simulate a worker that was prematurely registered as a top-level session
+        mgr.apply_event_at(
+            NormalizedEvent::Thinking {
+                harness: "agy".into(),
+                session_id: "agy:zombie".into(),
+                full_id: "agy:zombie-full".into(),
+                workspace: "esp32-board".into(),
+                title_hint: "Zombie".into(),
+                explicit_title: true,
+                model: "auto".into(),
+                invocation_num: 0,
+            },
+            t0 + Duration::from_secs(1),
+        );
+        assert_eq!(mgr.sessions.len(), 2);
+
+        // Once classified as subagent, SubagentActivity evicts the premature session cleanly
+        let (msgs, _) = mgr.apply_event_at(
+            NormalizedEvent::SubagentActivity {
+                harness: "agy".into(),
+                subagent_id: "agy:zombie-full".into(),
+                workspace: "esp32-board".into(),
+            },
+            t0 + Duration::from_secs(2),
+        );
+        assert_eq!(mgr.sessions.len(), 1);
+        assert_eq!(mgr.sessions[0].id, "agy:coord");
+        assert_eq!(mgr.active_idx, 0);
+        assert!(msgs.iter().any(|m| matches!(m, ServerMessage::SessionsSync { .. })));
     }
 }

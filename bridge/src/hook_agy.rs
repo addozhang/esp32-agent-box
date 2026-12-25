@@ -352,8 +352,13 @@ pub fn normalize(env: &HookEnvelope) -> NormalizedEvent {
     let workspace = extract_workspace(env);
 
     // Check transcript step 0 (cached once decided) to fold subagent / swarm workers under parent.
+    // While step 0 is not flushed yet, any event with empty lastUserInput and non-empty transcriptPath
+    // is provisionally routed as subagent activity (without caching) so it never spawns a zombie session.
     let subagent_class = classify_subagent_cached(&env.conversation_id, &env.transcript_path);
-    if subagent_class == Some(true) {
+    let provisional_subagent = subagent_class.is_none()
+        && env.last_user_input.trim().is_empty()
+        && !env.transcript_path.trim().is_empty();
+    if subagent_class == Some(true) || provisional_subagent {
         return match env.hook_event_name.as_str() {
             "PreInvocation" | "PreToolUse" => NormalizedEvent::SubagentActivity {
                 harness,
@@ -367,15 +372,6 @@ pub fn normalize(env: &HookEnvelope) -> NormalizedEvent {
             },
             _ => NormalizedEvent::Ignore,
         };
-    }
-
-    // Avoid registering an unclassified conversation on SessionStart if step 0 isn't flushed yet.
-    if env.hook_event_name == "SessionStart"
-        && subagent_class.is_none()
-        && env.last_user_input.trim().is_empty()
-        && !env.transcript_path.trim().is_empty()
-    {
-        return NormalizedEvent::Ignore;
     }
 
     let (title_hint, explicit_title) = extract_title_hint(env);
@@ -746,5 +742,48 @@ mod tests {
 
         let _ = std::fs::remove_file(&worker_tr);
         let _ = std::fs::remove_file(&main_tr);
+    }
+
+    #[test]
+    fn test_provisional_subagent_before_transcript_flush() {
+        let late_tr = std::env::temp_dir().join("agy_test_late_main_transcript.jsonl");
+        let _ = std::fs::remove_file(&late_tr);
+
+        // Before transcript step 0 is flushed, PreInvocation with empty lastUserInput
+        // is provisionally treated as SubagentActivity (and NOT cached).
+        let first = serde_json::json!({
+            "conversationId": "late-main-race-1",
+            "hookEventName": "PreInvocation",
+            "cwd": "/workspace/esp32-board",
+            "transcriptPath": late_tr.to_str().unwrap(),
+            "invocationNum": 0
+        })
+        .to_string();
+        assert!(matches!(
+            parse_hook_json(&first).unwrap(),
+            NormalizedEvent::SubagentActivity { subagent_id, workspace, .. }
+                if subagent_id == "agy:late-main-race-1" && workspace == "esp32-board"
+        ));
+
+        // Once step 0 USER_INPUT lands, the same conversation is classified as a normal main session.
+        std::fs::write(
+            &late_tr,
+            "{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"content\":\"hi\"}\n",
+        )
+        .unwrap();
+        let second = serde_json::json!({
+            "conversationId": "late-main-race-1",
+            "hookEventName": "PreInvocation",
+            "cwd": "/workspace/esp32-board",
+            "transcriptPath": late_tr.to_str().unwrap(),
+            "invocationNum": 1
+        })
+        .to_string();
+        assert!(matches!(
+            parse_hook_json(&second).unwrap(),
+            NormalizedEvent::Thinking { workspace, .. } if workspace == "esp32-board"
+        ));
+
+        let _ = std::fs::remove_file(&late_tr);
     }
 }
